@@ -1,0 +1,37 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.mpy
+
+# MicroPython / Embedded Tooling
+.micropico
+.mpy-cross/
+pymakr.conf
+*.uf2
+*.bin
+*.elf
+*.hex
+
+# Virtual environments & Type stubs
+.venv/
+venv/
+env/
+typings/
+stubs/
+
+# IDE & Editor directories
+.vscode/
+.idea/
+.agy/
+*.swp
+*.swo
+*~
+
+# OS & Cloud Drive generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+
