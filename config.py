@@ -5,7 +5,7 @@ OE_PIN = 2             # White wire -> GP2 (Pico Pin 4) for Output Enable (set t
 SPEED_POT_PIN = 26     # ADC pin for speed potentiometer (e.g., GP26 / ADC0 on Pico Pin 31)
 
 # --- SIMULATION SETTINGS ---
-TRAIN_SPEED_MS = 4000       # Fixed speed in ms (4 seconds) when potmeter is disabled
+TRAIN_SPEED_MS = 16000       # Fixed speed in ms (4 seconds) when potmeter is disabled
 USE_SPEED_POT = False       # True = Regulate speed with potmeter, False = Use TRAIN_SPEED_MS
 SLOW_SPEED_MS = 16000       # Slowest potmeter speed: 16 seconds per track block
 FAST_SPEED_MS = 1000        # Fastest potmeter speed: 1 second per track block
@@ -18,7 +18,12 @@ TRACK_BLOCKS = (0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)    # 1 = Occupied, 
 INVERT = True          # True = Common Positive (Anode), False = Common Negative (Cathode)
 OPEN_DRAIN = True      # True = Open-Drain (OUTDRV=0, REQUIRED when V+ is 5V and VCC is 3.3V)
                        # False = Totem-Pole (OUTDRV=1, only use when LEDs are powered from 3.3V)
-BRIGHTNESS = 4000      # 0-4095
+BRIGHTNESS = 4000      # Default fallback brightness (0-4095)
+COLOR_BRIGHTNESS = {   # Per-color PWM brightness (0-4095) to balance LED intensity
+    'R': 4000,         # Red
+    'Y': 4000,         # Yellow / Amber
+    'G': 1200,         # Green (InGaN green LEDs typically appear much brighter)
+}
 _FULLY_OFF = 4096      # Special bit (0x1000) to force PCA9685 pin fully ON or OFF
 
 # Define the physical wiring of each signal head.

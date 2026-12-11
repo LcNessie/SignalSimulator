@@ -19,30 +19,38 @@ class Signal:
         self.invert = invert
         self.state = None
 
-    def _set_led(self, pin, is_on):
+    def _get_brightness(self, color_char):
+        color_map = getattr(config, 'COLOR_BRIGHTNESS', None)
+        if color_map and color_char in color_map:
+            return color_map[color_char]
+        return config.BRIGHTNESS
+
+    def _set_led(self, pin, is_on, brightness=None):
+        if brightness is None:
+            brightness = config.BRIGHTNESS
         # PCA9685 hardware MODE2 already applies board-level INVRT.
         # Only invert in software if this specific signal overrides the board's invert setting.
         sw_invert = (self.invert != getattr(self.controller, 'invert', False))
         if not sw_invert:
             # Standard PWM (hardware MODE2 handles INVRT=1 / OUTDRV=0 when configured)
             if is_on:
-                if config.BRIGHTNESS >= 4096:
+                if brightness >= 4096:
                     self.controller.set_pwm(pin, config._FULLY_OFF, 0)
-                elif config.BRIGHTNESS <= 0:
+                elif brightness <= 0:
                     self.controller.set_pwm(pin, 0, config._FULLY_OFF)
                 else:
-                    self.controller.set_pwm(pin, 0, config.BRIGHTNESS)
+                    self.controller.set_pwm(pin, 0, brightness)
             else:
                 self.controller.set_pwm(pin, 0, config._FULLY_OFF)
         else:
             # Per-signal software inversion override
             if is_on:
-                if config.BRIGHTNESS >= 4096:
+                if brightness >= 4096:
                     self.controller.set_pwm(pin, 0, config._FULLY_OFF)
-                elif config.BRIGHTNESS <= 0:
+                elif brightness <= 0:
                     self.controller.set_pwm(pin, config._FULLY_OFF, 0)
                 else:
-                    self.controller.set_pwm(pin, 0, 4096 - config.BRIGHTNESS)
+                    self.controller.set_pwm(pin, 0, 4096 - brightness)
             else:
                 self.controller.set_pwm(pin, config._FULLY_OFF, 0)
 
@@ -55,7 +63,7 @@ class Signal:
         # Then, turn on the ones we want based on the aspect string
         for color_char in aspect:
             if color_char in self.pins:
-                self._set_led(self.pins[color_char], True)
+                self._set_led(self.pins[color_char], True, self._get_brightness(color_char))
         self.state = aspect
 
 # --- SETUP HARDWARE ---
