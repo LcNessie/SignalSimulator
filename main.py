@@ -31,16 +31,20 @@ class Signal:
         sw_invert = (self.invert != getattr(self.controller, 'invert', False))
         # Turn off deactivated LEDs first, then turn on newly activated ones
         # without flickering any LED that stays lit across aspects.
-        for phase_on in (False, True):
-            for color_char, pin in self.pins.items():
-                is_on = (color_char in aspect)
-                if is_on != phase_on:
-                    continue
-                duty = self._get_brightness(color_char) if is_on else 0
-                if self._pin_duties.get(color_char) != duty:
-                    self.controller.set_duty(pin, duty, sw_invert=sw_invert)
-                    self._pin_duties[color_char] = duty
-        self.state = aspect
+        try:
+            for phase_on in (False, True):
+                for color_char, pin in self.pins.items():
+                    is_on = (color_char in aspect)
+                    if is_on != phase_on:
+                        continue
+                    duty = self._get_brightness(color_char) if is_on else 0
+                    if self._pin_duties.get(color_char) != duty:
+                        self.controller.set_duty(pin, duty, sw_invert=sw_invert)
+                        self._pin_duties[color_char] = duty
+            self.state = aspect
+        except OSError as e:
+            print(f"I2C write error on board {hex(self.controller.address)}: {e}")
+            self.state = None  # Retry automatically on next update
 
 
 # --- SETUP HARDWARE ---
@@ -95,14 +99,14 @@ if not boards:
     print("FATAL: No PCA9685 boards initialized. Keeping OE disabled (HIGH).")
     raise SystemExit
 
-# Create Signal objects based on the wiring definition
+# Create Signal objects based on the wiring definition (keep None for missing boards
+# so remaining boards stay aligned with their assigned track blocks)
 signals = []
 for wiring in config.SIGNAL_WIRING:
     i2c_addr, r_pin, y_pin, g_pin = wiring[:4]
     invert = wiring[4] if len(wiring) > 4 else global_invert
     controller = boards.get(i2c_addr)
-    if controller:
-        signals.append(Signal(controller, r_pin, y_pin, g_pin, invert=invert))
+    signals.append(Signal(controller, r_pin, y_pin, g_pin, invert=invert) if controller else None)
 
 # --- SIMULATION STATE ---
 track_blocks = list(config.TRACK_BLOCKS)
@@ -123,6 +127,8 @@ def update_signal_lights():
     num_blocks = len(track_blocks)
     num_signals = min(num_blocks, len(signals))
     for signal_num in range(num_signals):
+        if signals[signal_num] is None:
+            continue
         # Signal `i` governs entry into block `i` and looks ahead to blocks `i` and `i+1`.
         block_ahead_1_idx = signal_num
         block_ahead_2_idx = (signal_num + 1) % num_blocks
@@ -173,7 +179,7 @@ def read_speed_ms():
 
 
 def print_state(speed_ms):
-    sig_str = ", ".join(s.state or "-" for s in signals)
+    sig_str = ", ".join((s.state or "-") if s else "--" for s in signals)
     print(f"Track state:  {track_blocks}")
     print(f"Signal state: [{sig_str}] (Speed: {speed_ms / 1000:.1f}s)")
 
@@ -201,8 +207,9 @@ try:
         if speed_pot and time.ticks_diff(now, last_pot_check_ms) >= 100:
             last_pot_check_ms = now
             new_speed_ms = read_speed_ms()
-            # Apply a 100ms deadband to prevent tiny ADC fluctuations from jiggling speed
-            if abs(new_speed_ms - current_speed_ms) >= 100:
+            at_endpoint = new_speed_ms in (max(50, config.SLOW_SPEED_MS), max(50, config.FAST_SPEED_MS))
+            # Apply a 100ms deadband to prevent ADC jitter, while snapping cleanly to endpoints
+            if abs(new_speed_ms - current_speed_ms) >= 100 or (at_endpoint and new_speed_ms != current_speed_ms):
                 current_speed_ms = new_speed_ms
 
         # 2. Advance trains whenever the current block interval has elapsed
