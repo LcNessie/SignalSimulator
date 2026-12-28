@@ -30,6 +30,7 @@ Virtual trains circulate around a configurable loop of track blocks while the co
 | `README.md` | No | Project overview, motivation, and feature highlights. |
 | `MANUAL.md` | No | This complete documentation manual. |
 | `How to connect the LEDs to the PWM board.md` | No | Condensed benchtop wiring quick-reference sheet. |
+| `tests/test_simulator.py` | No | Desktop Python unit test suite (`python -m unittest discover -s tests -v`). |
 | `LICENSE` | No | MIT License text. |
 
 ---

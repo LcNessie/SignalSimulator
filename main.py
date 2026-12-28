@@ -9,18 +9,19 @@ import config
 
 # --- RAILROAD SIGNAL CLASS ---
 class Signal:
-    def __init__(self, controller, red_pin, yellow_pin, green_pin, invert=False):
+    def __init__(self, controller, red_pin, yellow_pin, green_pin, invert=False, cfg=config):
         self.controller = controller
         self.pins = {'R': red_pin, 'Y': yellow_pin, 'G': green_pin}
         self.invert = invert
+        self.cfg = cfg
         self.state = None
         self._pin_duties = {}  # Cache last duty per color to minimize I2C traffic
 
     def _get_brightness(self, color_char):
-        color_map = getattr(config, 'COLOR_BRIGHTNESS', None)
+        color_map = getattr(self.cfg, 'COLOR_BRIGHTNESS', None)
         if color_map and color_char in color_map:
             return color_map[color_char]
-        return config.BRIGHTNESS
+        return self.cfg.BRIGHTNESS
 
     def set_aspect(self, aspect_str):
         aspect = aspect_str.upper()
@@ -49,89 +50,46 @@ class Signal:
         except OSError as e:
             print(f"I2C write error on board {hex(self.controller.address)}: {e}")
             self.state = None  # Retry automatically on next update
+            self._pin_duties.clear()  # Refresh all pins on retry (e.g., after brownout)
 
 
-# --- SETUP HARDWARE ---
-# 1. Drive OE HIGH (disabled / blanked) during initialization if OE_PIN is configured,
-#    and immediately initialize I2C + PCA9685 MODE2 (OUTDRV=0, INVRT=1, OUTNE=High-Z).
-oe_pin_num = getattr(config, 'OE_PIN', None)
-oe_pin = Pin(oe_pin_num, Pin.OUT, value=1) if oe_pin_num is not None else None
+# --- HARDWARE & LOGIC HELPERS ---
+def setup_boards(i2c, board_addresses, open_drain=True, global_invert=True, pwm_freq_hz=1000):
+    """Initialize all PCA9685 boards; returns (boards_dict, init_errors_list)."""
+    boards = {}
+    init_errors = []
+    for addr in board_addresses:
+        try:
+            boards[addr] = PCA9685(
+                i2c,
+                addr,
+                open_drain=open_drain,
+                invert=global_invert,
+                freq_hz=pwm_freq_hz,
+            )
+        except Exception as e:
+            init_errors.append((addr, e))
+    return boards, init_errors
 
-time.sleep_ms(20)
-i2c_bus = getattr(config, 'I2C_BUS', (config.I2C_SDA_PIN // 2) % 2)
-i2c = I2C(i2c_bus, sda=Pin(config.I2C_SDA_PIN), scl=Pin(config.I2C_SCL_PIN), freq=400000)
-speed_pot = ADC(Pin(config.SPEED_POT_PIN)) if getattr(config, 'USE_SPEED_POT', False) else None
 
-board_addresses = sorted(set(wiring[0] for wiring in config.SIGNAL_WIRING))
-boards = {}
-init_errors = []
-open_drain = getattr(config, 'OPEN_DRAIN', True)
-global_invert = getattr(config, 'INVERT', True)
-pwm_freq_hz = getattr(config, 'PWM_FREQ_HZ', 1000)
+def build_signals(wiring_list, boards, global_invert=True, demo_mode=False, num_blocks=0, cfg=config):
+    """Create Signal objects aligned to wiring_list (virtual in DEMO mode, None for missing boards)."""
+    if demo_mode:
+        num_demo = len(wiring_list) or num_blocks
+        return [Signal(None, 0, 1, 2, cfg=cfg) for _ in range(num_demo)]
 
-for addr in board_addresses:
-    try:
-        boards[addr] = PCA9685(
-            i2c,
-            addr,
-            open_drain=open_drain,
-            invert=global_invert,
-            freq_hz=pwm_freq_hz,
-        )
-    except Exception as e:
-        init_errors.append((addr, e))
-
-# 2. Now that all PCA9685 outputs are safely in Open-Drain High-Z (OFF),
-#    optionally wait for USB Serial (Thonny) to reconnect after a board reset.
-boot_wait_ms = getattr(config, 'BOOT_USB_WAIT_MS', 1500)
-if boot_wait_ms > 0:
-    time.sleep_ms(boot_wait_ms)
-
-for addr in board_addresses:
-    if addr in boards:
-        print(
-            f"Initialized PCA9685 board at {hex(addr)} "
-            f"(open_drain={open_drain}, invert={global_invert}, freq={pwm_freq_hz}Hz)"
-        )
-if init_errors:
-    for addr, err in init_errors:
-        print(f"ERROR initializing PCA9685 at {hex(addr)}: {err}")
-    detected = [hex(a) for a in i2c.scan()]
-    print(f"I2C bus {i2c_bus} scan detected addresses: {detected}")
-
-demo_mode = not boards
-if demo_mode:
-    print("No PCA9685 boards initialized, entering DEMO mode (console simulation only; OE kept HIGH).")
-
-# Create Signal objects based on the wiring definition.
-# In DEMO mode, create virtual signals (controller=None) so the console simulation still runs.
-# In hardware mode, keep None for missing boards so remaining boards stay aligned with their blocks.
-signals = []
-if demo_mode:
-    num_demo = len(config.SIGNAL_WIRING) or len(config.TRACK_BLOCKS)
-    signals = [Signal(None, 0, 1, 2) for _ in range(num_demo)]
-else:
-    for wiring in config.SIGNAL_WIRING:
+    signals = []
+    for wiring in wiring_list:
         i2c_addr, r_pin, y_pin, g_pin = wiring[:4]
         invert = wiring[4] if len(wiring) > 4 else global_invert
         controller = boards.get(i2c_addr)
-        signals.append(Signal(controller, r_pin, y_pin, g_pin, invert=invert) if controller else None)
-
-# --- SIMULATION STATE ---
-track_blocks = list(config.TRACK_BLOCKS)
-if not track_blocks:
-    print("FATAL: TRACK_BLOCKS in config.py is empty. Keeping OE disabled (HIGH).")
-    raise SystemExit
-
-if len(signals) != len(track_blocks):
-    print(
-        f"WARNING: {len(signals)} signals configured for {len(track_blocks)} track blocks "
-        f"(only the first {min(len(signals), len(track_blocks))} will update)."
-    )
+        signals.append(
+            Signal(controller, r_pin, y_pin, g_pin, invert=invert, cfg=cfg) if controller else None
+        )
+    return signals
 
 
-# --- LOGIC FUNCTIONS ---
-def update_signal_lights():
+def update_signal_lights(track_blocks, signals):
     """Reads the track state and updates the LEDs for a 3-aspect system."""
     num_blocks = len(track_blocks)
     num_signals = min(num_blocks, len(signals))
@@ -154,15 +112,15 @@ def update_signal_lights():
             signals[signal_num].set_aspect('G')  # CLEAR (Proceed)
 
 
-def move_trains():
+def move_trains(track_blocks):
     """Rotates the track blocks to the right by one position."""
     track_blocks.insert(0, track_blocks.pop())
 
 
-def read_speed_ms():
+def read_speed_ms(speed_pot, cfg=config):
     """Returns the block interval in ms (averaged from potmeter if enabled, else fixed)."""
     if not speed_pot:
-        return max(50, config.TRAIN_SPEED_MS)
+        return max(50, cfg.TRAIN_SPEED_MS)
 
     # Average 8 samples to smooth RP2040 ADC noise
     raw = sum(speed_pot.read_u16() for _ in range(8)) // 8
@@ -178,59 +136,137 @@ def read_speed_ms():
         clamped = raw - adc_min
 
     adc_span = adc_max - adc_min
-    if getattr(config, 'INVERT_POT', False):
+    if getattr(cfg, 'INVERT_POT', False):
         clamped = adc_span - clamped
 
-    slow_ms = max(50, config.SLOW_SPEED_MS)
-    fast_ms = max(50, config.FAST_SPEED_MS)
+    slow_ms = max(50, cfg.SLOW_SPEED_MS)
+    fast_ms = max(50, cfg.FAST_SPEED_MS)
     span = slow_ms - fast_ms
     return slow_ms - (clamped * span // adc_span)
 
 
-def print_state(speed_ms):
-    sig_str = ", ".join((s.state or "-") if s else "--" for s in signals)
+def should_update_speed(current_speed_ms, new_speed_ms, cfg=config):
+    """Applies a 100ms deadband while snapping cleanly to exact slow/fast endpoints."""
+    slow_ms = max(50, cfg.SLOW_SPEED_MS)
+    fast_ms = max(50, cfg.FAST_SPEED_MS)
+    at_endpoint = new_speed_ms in (slow_ms, fast_ms)
+    return abs(new_speed_ms - current_speed_ms) >= 100 or (
+        at_endpoint and new_speed_ms != current_speed_ms
+    )
+
+
+def format_signal_state(signals):
+    return ", ".join((s.state or "-") if s else "--" for s in signals)
+
+
+def print_state(track_blocks, signals, speed_ms):
     print(f"Track state:  {track_blocks}")
-    print(f"Signal state: [{sig_str}] (Speed: {speed_ms / 1000:.1f}s)")
+    print(f"Signal state: [{format_signal_state(signals)}] (Speed: {speed_ms / 1000:.1f}s)")
 
 
-# --- START SIMULATION ---
-# Initialize all signal aspects before enabling OE (active LOW; kept HIGH in DEMO mode)
-update_signal_lights()
-if oe_pin is not None and not demo_mode:
-    oe_pin.value(0)  # Pull OE LOW to enable PCA9685 outputs
+# --- MAIN ENTRY POINT ---
+def main(cfg=config):
+    # 1. Drive OE HIGH (disabled / blanked) during initialization if OE_PIN is configured,
+    #    and immediately initialize I2C + PCA9685 MODE2 (OUTDRV=0, INVRT=1, OUTNE=High-Z).
+    oe_pin_num = getattr(cfg, 'OE_PIN', None)
+    oe_pin = Pin(oe_pin_num, Pin.OUT, value=1) if oe_pin_num is not None else None
 
-current_speed_ms = read_speed_ms()
-last_move_ms = time.ticks_ms()
-last_pot_check_ms = last_move_ms
+    time.sleep_ms(20)
+    i2c_bus = getattr(cfg, 'I2C_BUS', (cfg.I2C_SDA_PIN // 2) % 2)
+    i2c = I2C(i2c_bus, sda=Pin(cfg.I2C_SDA_PIN), scl=Pin(cfg.I2C_SCL_PIN), freq=400000)
+    speed_pot = ADC(Pin(cfg.SPEED_POT_PIN)) if getattr(cfg, 'USE_SPEED_POT', False) else None
 
-mode_str = "Potmeter" if speed_pot else "Fixed"
-if demo_mode:
-    mode_str = f"DEMO - {mode_str}"
-print(f"System Running ({mode_str} Mode, Speed: {current_speed_ms}ms/block)...")
-print_state(current_speed_ms)
+    board_addresses = sorted(set(wiring[0] for wiring in cfg.SIGNAL_WIRING))
+    open_drain = getattr(cfg, 'OPEN_DRAIN', True)
+    global_invert = getattr(cfg, 'INVERT', True)
+    pwm_freq_hz = getattr(cfg, 'PWM_FREQ_HZ', 1000)
 
-# --- MAIN LOOP ---
-try:
-    while True:
-        now = time.ticks_ms()
+    boards, init_errors = setup_boards(
+        i2c,
+        board_addresses,
+        open_drain=open_drain,
+        global_invert=global_invert,
+        pwm_freq_hz=pwm_freq_hz,
+    )
 
-        # 1. Sample the potmeter periodically (every 100ms) if enabled
-        if speed_pot and time.ticks_diff(now, last_pot_check_ms) >= 100:
-            last_pot_check_ms = now
-            new_speed_ms = read_speed_ms()
-            at_endpoint = new_speed_ms in (max(50, config.SLOW_SPEED_MS), max(50, config.FAST_SPEED_MS))
-            # Apply a 100ms deadband to prevent ADC jitter, while snapping cleanly to endpoints
-            if abs(new_speed_ms - current_speed_ms) >= 100 or (at_endpoint and new_speed_ms != current_speed_ms):
-                current_speed_ms = new_speed_ms
+    # 2. Now that all PCA9685 outputs are safely in Open-Drain High-Z (OFF),
+    #    optionally wait for USB Serial (Thonny) to reconnect after a board reset.
+    boot_wait_ms = getattr(cfg, 'BOOT_USB_WAIT_MS', 1500)
+    if boot_wait_ms > 0:
+        time.sleep_ms(boot_wait_ms)
 
-        # 2. Advance trains whenever the current block interval has elapsed
-        if time.ticks_diff(now, last_move_ms) >= current_speed_ms:
-            last_move_ms = now
-            move_trains()
-            update_signal_lights()
-            print_state(current_speed_ms)
+    for addr in board_addresses:
+        if addr in boards:
+            print(
+                f"Initialized PCA9685 board at {hex(addr)} "
+                f"(open_drain={open_drain}, invert={global_invert}, freq={pwm_freq_hz}Hz)"
+            )
+    if init_errors:
+        for addr, err in init_errors:
+            print(f"ERROR initializing PCA9685 at {hex(addr)}: {err}")
+        detected = [hex(a) for a in i2c.scan()]
+        print(f"I2C bus {i2c_bus} scan detected addresses: {detected}")
 
-        # 3. Yield briefly so USB serial (Thonny) stays responsive and other tasks can run
-        time.sleep_ms(10)
-except KeyboardInterrupt:
-    print("Simulation stopped.")
+    demo_mode = not boards
+    if demo_mode:
+        print("No PCA9685 boards initialized, entering DEMO mode (console simulation only; OE kept HIGH).")
+
+    track_blocks = list(cfg.TRACK_BLOCKS)
+    if not track_blocks:
+        print("FATAL: TRACK_BLOCKS in config.py is empty. Keeping OE disabled (HIGH).")
+        raise SystemExit
+
+    signals = build_signals(
+        cfg.SIGNAL_WIRING,
+        boards,
+        global_invert=global_invert,
+        demo_mode=demo_mode,
+        num_blocks=len(track_blocks),
+        cfg=cfg,
+    )
+
+    if len(signals) != len(track_blocks):
+        print(
+            f"WARNING: {len(signals)} signals configured for {len(track_blocks)} track blocks "
+            f"(only the first {min(len(signals), len(track_blocks))} will update)."
+        )
+
+    # 3. Initialize all signal aspects before enabling OE (active LOW; kept HIGH in DEMO mode)
+    update_signal_lights(track_blocks, signals)
+    if oe_pin is not None and not demo_mode:
+        oe_pin.value(0)  # Pull OE LOW to enable PCA9685 outputs
+
+    current_speed_ms = read_speed_ms(speed_pot, cfg=cfg)
+    last_move_ms = time.ticks_ms()
+    last_pot_check_ms = last_move_ms
+
+    mode_str = "Potmeter" if speed_pot else "Fixed"
+    if demo_mode:
+        mode_str = f"DEMO - {mode_str}"
+    print(f"System Running ({mode_str} Mode, Speed: {current_speed_ms}ms/block)...")
+    print_state(track_blocks, signals, current_speed_ms)
+
+    # 4. Main non-blocking simulation loop
+    try:
+        while True:
+            now = time.ticks_ms()
+
+            if speed_pot and time.ticks_diff(now, last_pot_check_ms) >= 100:
+                last_pot_check_ms = now
+                new_speed_ms = read_speed_ms(speed_pot, cfg=cfg)
+                if should_update_speed(current_speed_ms, new_speed_ms, cfg=cfg):
+                    current_speed_ms = new_speed_ms
+
+            if time.ticks_diff(now, last_move_ms) >= current_speed_ms:
+                last_move_ms = now
+                move_trains(track_blocks)
+                update_signal_lights(track_blocks, signals)
+                print_state(track_blocks, signals, current_speed_ms)
+
+            time.sleep_ms(10)
+    except KeyboardInterrupt:
+        print("Simulation stopped.")
+
+
+if __name__ == '__main__':
+    main()

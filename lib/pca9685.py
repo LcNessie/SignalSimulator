@@ -54,7 +54,7 @@ class PCA9685:
         self.all_off()
 
         # 3. Set PWM frequency prescaler (datasheet range: 3..255 -> ~24..1526 Hz)
-        freq = max(24, self.freq_hz)
+        freq = max(1, self.freq_hz)
         prescale = int(25_000_000 / (4096 * freq) + 0.5) - 1
         prescale = max(3, min(255, prescale))
         self.write(self._PRE_SCALE, prescale)
