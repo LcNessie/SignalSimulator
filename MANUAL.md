@@ -249,11 +249,12 @@ Because the startup script is named `main.py`, the Pico automatically boots and 
 
 ### 7.1 Changing the Number of Boards / Signals
 
-You do **not** configure a separate board count—`main.py` automatically discovers every unique I2C address listed in `SIGNAL_WIRING`.
+You do **not** configure a separate board count—`main.py` automatically discovers every unique I2C address listed in `SIGNAL_WIRING`. You are also **not limited to multiples of 5**: any number of blocks (e.g., 3, 7, 12, etc.) works cleanly, and any unused channels on a partially populated board are automatically kept OFF (`High-Z`) by `PCA9685.reset()`.
 
 1. Add or comment out entries in `SIGNAL_WIRING` in `config.py`.
 2. Uncomment or edit `TRACK_BLOCKS` so it has the **same length** as `SIGNAL_WIRING`:
    - 1 board (5 signals): `TRACK_BLOCKS = (0, 1, 0, 0, 0)`
+   - 2 boards, partially filled (7 signals): `TRACK_BLOCKS = (0, 1, 0, 0, 0, 0, 0)` with 5 entries on `0x40` and 2 entries on `0x41` (Pins `6`–`15` on `0x41` remain OFF)
    - 2 boards (10 signals): `TRACK_BLOCKS = (0, 1, 0, 0, 0, 0, 1, 0, 0, 0)`
    - 3 boards (15 signals): `TRACK_BLOCKS = (0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)`
 
