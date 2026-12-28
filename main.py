@@ -26,6 +26,10 @@ class Signal:
         aspect = aspect_str.upper()
         if self.state == aspect:
             return
+        if self.controller is None:
+            # Virtual signal (DEMO mode): track aspect state without hardware I2C writes
+            self.state = aspect
+            return
         # PCA9685 hardware MODE2 handles board-level INVRT; only invert in software
         # if this individual signal overrides the board's invert setting.
         sw_invert = (self.invert != getattr(self.controller, 'invert', False))
@@ -95,18 +99,23 @@ if init_errors:
     detected = [hex(a) for a in i2c.scan()]
     print(f"I2C bus {i2c_bus} scan detected addresses: {detected}")
 
-if not boards:
-    print("FATAL: No PCA9685 boards initialized. Keeping OE disabled (HIGH).")
-    raise SystemExit
+demo_mode = not boards
+if demo_mode:
+    print("No PCA9685 boards initialized, entering DEMO mode (console simulation only; OE kept HIGH).")
 
-# Create Signal objects based on the wiring definition (keep None for missing boards
-# so remaining boards stay aligned with their assigned track blocks)
+# Create Signal objects based on the wiring definition.
+# In DEMO mode, create virtual signals (controller=None) so the console simulation still runs.
+# In hardware mode, keep None for missing boards so remaining boards stay aligned with their blocks.
 signals = []
-for wiring in config.SIGNAL_WIRING:
-    i2c_addr, r_pin, y_pin, g_pin = wiring[:4]
-    invert = wiring[4] if len(wiring) > 4 else global_invert
-    controller = boards.get(i2c_addr)
-    signals.append(Signal(controller, r_pin, y_pin, g_pin, invert=invert) if controller else None)
+if demo_mode:
+    num_demo = len(config.SIGNAL_WIRING) or len(config.TRACK_BLOCKS)
+    signals = [Signal(None, 0, 1, 2) for _ in range(num_demo)]
+else:
+    for wiring in config.SIGNAL_WIRING:
+        i2c_addr, r_pin, y_pin, g_pin = wiring[:4]
+        invert = wiring[4] if len(wiring) > 4 else global_invert
+        controller = boards.get(i2c_addr)
+        signals.append(Signal(controller, r_pin, y_pin, g_pin, invert=invert) if controller else None)
 
 # --- SIMULATION STATE ---
 track_blocks = list(config.TRACK_BLOCKS)
@@ -185,9 +194,9 @@ def print_state(speed_ms):
 
 
 # --- START SIMULATION ---
-# Initialize all signal aspects before enabling OE (active LOW)
+# Initialize all signal aspects before enabling OE (active LOW; kept HIGH in DEMO mode)
 update_signal_lights()
-if oe_pin is not None:
+if oe_pin is not None and not demo_mode:
     oe_pin.value(0)  # Pull OE LOW to enable PCA9685 outputs
 
 current_speed_ms = read_speed_ms()
@@ -195,6 +204,8 @@ last_move_ms = time.ticks_ms()
 last_pot_check_ms = last_move_ms
 
 mode_str = "Potmeter" if speed_pot else "Fixed"
+if demo_mode:
+    mode_str = f"DEMO - {mode_str}"
 print(f"System Running ({mode_str} Mode, Speed: {current_speed_ms}ms/block)...")
 print_state(current_speed_ms)
 

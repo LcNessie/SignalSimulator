@@ -27,8 +27,10 @@ Virtual trains circulate around a configurable loop of track blocks while the co
 | `main.py` | Yes (`/main.py`) | Main entry point: hardware initialization, `Signal` class, 3-aspect block logic, potentiometer sampling, and non-blocking simulation loop. |
 | `config.py` | Yes (`/config.py`) | All user-adjustable settings: pins, speed, track blocks, brightness balance, and signal head wiring. |
 | `lib/pca9685.py` | Yes (`/lib/pca9685.py`) | Minimal, datasheet-compliant PCA9685 I2C driver with Open-Drain/High-Z `MODE2` support, soft-reboot `all_off()`, configurable PWM frequency, and `set_duty()`. |
+| `README.md` | No | Project overview, motivation, and feature highlights. |
 | `MANUAL.md` | No | This complete documentation manual. |
 | `How to connect the LEDs to the PWM board.md` | No | Condensed benchtop wiring quick-reference sheet. |
+| `LICENSE` | No | MIT License text. |
 
 ---
 
@@ -299,7 +301,7 @@ Set `USE_SPEED_POT = True` in `config.py`. `main.py` automatically:
 ### Layout Reliability Features
 - **Non-blocking `ticks_ms()` loop:** Uses `time.ticks_ms()` / `time.ticks_diff()` with a `10 ms` yield instead of `machine.Timer` interrupts—no timer leaks on `Ctrl+C`, no interrupt race conditions, and instant response to potentiometer changes.
 - **I2C EMI Recovery:** Transient `OSError` glitches (e.g., from nearby turnout solenoids or DC motors) are caught per signal, logged, and automatically retried on the next update rather than crashing the Pico.
-- **Missing Board Isolation:** If one board fails at boot, its slots are held as `None` placeholders (printed as `--`) so remaining boards stay locked to their true track blocks. If **no** boards initialize, `OE` stays `HIGH` and the script halts safely.
+- **Missing Board Isolation & DEMO Mode:** If one board fails at boot, its slots are held as `None` placeholders (printed as `--`) so remaining boards stay locked to their true track blocks. If **no** boards initialize (e.g., testing on a bare Pico at your desk), `OE` stays safely `HIGH` and the simulator automatically enters **DEMO mode**, running the full block and potentiometer simulation in the serial console with virtual signals.
 - **Minimal I2C Traffic:** Each `Signal` caches the last duty written per color and only sends I2C updates for pins that actually change, turning off deactivated LEDs before turning on newly active ones.
 
 ---
@@ -317,4 +319,4 @@ Set `USE_SPEED_POT = True` in `config.py`. `main.py` automatically:
 | Green LEDs overpower Red and Yellow | Higher luminous efficiency of green LEDs. | Lower `'G'` in `COLOR_BRIGHTNESS` in `config.py` (try `400`–`1200`). |
 | `WARNING: X signals configured for Y track blocks` | Length of `SIGNAL_WIRING` doesn't match `TRACK_BLOCKS`. | Match both lengths in `config.py` ([Section 7.1](#71-changing-the-number-of-boards--signals)). |
 | Potentiometer slows down when turned clockwise | Outer `3V3` and `GND` wires are opposite your preference. | Set `INVERT_POT = True` in `config.py`. |
-| `FATAL: No PCA9685 boards initialized` | No boards detected on I2C bus (note: `OE` is intentionally kept `HIGH`). | Verify `VCC = 3.3V`, common `GND`, `SDA = GP0`, `SCL = GP1`, and check `i2c.scan()` output. |
+| `No PCA9685 boards initialized, entering DEMO mode` | No boards detected on the I2C bus (normal if testing on a bare Pico; `OE` is intentionally kept `HIGH`). | If hardware *is* connected, verify `VCC = 3.3V`, common `GND`, `SDA = GP0`, `SCL = GP1`, and check the `i2c.scan()` output printed above it. |
